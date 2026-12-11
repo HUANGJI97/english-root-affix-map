@@ -37,6 +37,16 @@
     .suffix-mark { color: #0e9f6e; font-weight: inherit; background: transparent; padding: 0; }
     a.root-mark, a.prefix-mark, a.suffix-mark { text-decoration: none; cursor: pointer; }
     a.root-mark:hover, a.prefix-mark:hover, a.suffix-mark:hover { text-decoration: underline; }
+    .dataset-section { margin-top: 28px; }
+    .dataset-intro { color: var(--muted); font-size: 14px; line-height: 1.7; margin: 0 0 12px; }
+    .dataset-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .dataset-search { flex: 1; min-width: 220px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font: inherit; background: #fff; }
+    .dataset-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+    .dataset-filter { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 8px 12px; cursor: pointer; font: inherit; color: var(--ink); }
+    .dataset-filter.active { color: #fff; background: var(--blue); border-color: var(--blue); }
+    .dataset-meta { color: var(--muted); font-size: 13px; margin: 0 0 12px; line-height: 1.7; }
+    .dataset-source { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .dataset-empty { color: var(--muted); padding: 24px 0; }
     .note { max-width: 1280px; margin: 0 auto 32px; padding: 0 24px; color: var(--muted); font-size: 14px; line-height: 1.7; }
     @media (max-width: 980px) { .entry-grid { grid-template-columns: 1fr; } }
     @media (max-width: 560px) {
@@ -1084,6 +1094,22 @@
           </div>
         </div>
       </section>
+
+      <section class="letter-section dataset-section" id="dataset">
+        <h2>Morpheme 数据集条目</h2>
+        <p class="dataset-intro">以下条目由 Morpheme Dataset 规范化生成；保留数据集中的英文释义，例词暂不做分段高亮。</p>
+        <div class="dataset-toolbar">
+          <input id="dataset-search" class="dataset-search" type="search" placeholder="搜索成分、释义或例词…" aria-label="搜索数据集条目" />
+          <div class="dataset-filters" role="group" aria-label="按构词类型筛选">
+            <button class="dataset-filter active" type="button" data-type="all">全部</button>
+            <button class="dataset-filter" type="button" data-type="prefix">前缀</button>
+            <button class="dataset-filter" type="button" data-type="root">词根</button>
+            <button class="dataset-filter" type="button" data-type="suffix">后缀</button>
+          </div>
+        </div>
+        <p id="dataset-meta" class="dataset-meta">正在加载 Morpheme 数据集…</p>
+        <div id="dataset-grid" class="entry-grid"></div>
+      </section>
     </div>
 
     <nav class="index" aria-label="构词成分字母索引">
@@ -1091,6 +1117,149 @@
     </nav>
   </main>
 
-  <p class="note">标签说明：蓝色“词根”承载核心词义；橙色“前缀”改变方向、否定、时间等附加义；绿色“后缀”改变词性或构成名词、形容词、副词。拼写演化不清晰的基础古英语词不纳入。</p>
+  <p class="note">标签说明：蓝色“词根”承载核心词义；橙色“前缀”改变方向、否定、时间等附加义；绿色“后缀”改变词性或构成名词、形容词、副词。拼写演化不清晰的基础古英语词不纳入。数据集条目来自 <a href="https://github.com/colingoldberg/morphemes">Morpheme Dataset</a>（MIT 许可）。</p>
+
+  <script>
+    const datasetState = { items: [], type: 'all', query: '' };
+    const datasetTypeMeta = {
+      prefix: { label: '前缀', tag: 'tag-prefix' },
+      root: { label: '词根', tag: 'tag-root' },
+      suffix: { label: '后缀', tag: 'tag-suffix' }
+    };
+    const datasetGrid = document.getElementById('dataset-grid');
+    const datasetMeta = document.getElementById('dataset-meta');
+    const datasetSearch = document.getElementById('dataset-search');
+    const datasetButtons = Array.from(document.querySelectorAll('.dataset-filter'));
+    const RAW_MORPHEME_URL = 'https://raw.githubusercontent.com/colingoldberg/morphemes/master/data/morphemes.json';
+    const LOC_TO_TYPE = { prefix: 'prefix', embedded: 'root', suffix: 'suffix' };
+
+    function slugify(value) {
+      return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'morpheme';
+    }
+
+    function normalizeRawMorphemes(raw) {
+      const items = [];
+      Object.entries(raw).forEach(([key, entry]) => {
+        const forms = Array.isArray(entry.forms) ? entry.forms : [];
+        if (!forms.length) return;
+
+        const locCounts = {};
+        forms.forEach((form) => {
+          const loc = form.loc || 'embedded';
+          locCounts[loc] = (locCounts[loc] || 0) + 1;
+        });
+        const primaryLoc = Object.entries(locCounts).sort((a, b) => b[1] - a[1])[0][0];
+        const itemType = LOC_TO_TYPE[primaryLoc] || 'root';
+        const normalizedForms = forms.map((form) => ({
+          root: form.root || '',
+          form: form.form || '',
+          loc: LOC_TO_TYPE[form.loc || ''] || itemType
+        }));
+        const displayName = normalizedForms.map((form) => form.root || form.form).join(' / ');
+        const meaning = (Array.isArray(entry.meaning) ? entry.meaning : []).join('; ').trim() || '未提供释义';
+        const examples = [...new Set((Array.isArray(entry.examples) ? entry.examples : []).filter(Boolean))].slice(0, 8);
+        const letters = displayName.match(/[A-Za-z]/g) || [];
+
+        items.push({
+          id: `morpheme-${slugify(key)}`,
+          type: itemType,
+          name: displayName,
+          meaning,
+          origin: (entry.origin || '').trim(),
+          etymology: (entry.etymology || '').trim(),
+          theme: (entry.theme || '').trim(),
+          examples,
+          forms: normalizedForms,
+          letter: letters[0] ? letters[0].toUpperCase() : '#'
+        });
+      });
+
+      return items.sort((a, b) => (
+        a.letter.localeCompare(b.letter)
+        || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+        || a.type.localeCompare(b.type)
+      ));
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[char]));
+    }
+
+    function matchesDatasetItem(item) {
+      if (datasetState.type !== 'all' && item.type !== datasetState.type) return false;
+      const query = datasetState.query.trim().toLowerCase();
+      if (!query) return true;
+      const haystack = [item.name, item.meaning, item.origin, item.theme, ...item.examples]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    }
+
+    function renderDataset() {
+      const filtered = datasetState.items.filter(matchesDatasetItem);
+      datasetMeta.textContent = `共 ${datasetState.items.length} 条；当前显示 ${filtered.length} 条。释义来自 Morpheme Dataset 英文原义，MIT 许可。`;
+
+      if (!filtered.length) {
+        datasetGrid.innerHTML = '<div class="dataset-empty">没有匹配条目。</div>';
+        return;
+      }
+
+      datasetGrid.innerHTML = filtered.map((item) => {
+        const meta = datasetTypeMeta[item.type];
+        const examples = item.examples.map((word) => `<li>${escapeHtml(word)}</li>`).join('');
+        const origin = item.origin ? `<div class="dataset-source">来源：${escapeHtml(item.origin)}</div>` : '';
+        return `
+          <article class="entry-card">
+            <div class="entry-title">
+              <div class="entry-main">
+                <span class="tag ${meta.tag}">${meta.label}</span>
+                <span class="entry-name">${escapeHtml(item.name)}</span>
+              </div>
+              <span class="meaning">${escapeHtml(item.meaning)}</span>
+            </div>
+            <ul class="examples">${examples}</ul>
+            ${origin}
+          </article>`;
+      }).join('');
+    }
+
+    async function loadDataset() {
+      try {
+        const response = await fetch('data/morphemes.normalized.json', { cache: 'no-cache' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = await response.json();
+        datasetState.items = payload.items || [];
+      } catch (localError) {
+        try {
+          const rawResponse = await fetch(RAW_MORPHEME_URL, { cache: 'no-cache' });
+          if (!rawResponse.ok) throw new Error(`HTTP ${rawResponse.status}`);
+          datasetState.items = normalizeRawMorphemes(await rawResponse.json());
+        } catch (rawError) {
+          datasetMeta.textContent = '数据集加载失败。请检查网络后刷新。';
+          console.error(localError, rawError);
+          return;
+        }
+      }
+      renderDataset();
+    }
+
+    datasetSearch.addEventListener('input', () => {
+      datasetState.query = datasetSearch.value;
+      renderDataset();
+    });
+
+    datasetButtons.forEach((button) => {
+      button.addEventListener('click', () => {
+        datasetButtons.forEach((item) => item.classList.remove('active'));
+        button.classList.add('active');
+        datasetState.type = button.dataset.type;
+        renderDataset();
+      });
+    });
+
+    loadDataset();
+  </script>
 </body>
 </html>
